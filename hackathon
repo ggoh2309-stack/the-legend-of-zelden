@@ -1,0 +1,368 @@
+set.seed(123)
+library(ggplot2)
+library(tidyverse)
+library(broom)
+library(corrplot)   
+library(skimr)      
+library(GGally) 
+
+insurance <- read.csv("insurance.csv", stringsAsFactors = TRUE)
+names(insurance)
+head(insurance)
+str(insurance)
+summary(insurance)
+glimpse(insurance)
+
+colSums(is.na(insurance))
+
+###### EXPLORATORY DATA ANALYSIS #####
+# --- Age Distribution
+ggplot(insurance, aes(x = age)) +
+  geom_histogram(bins = 20, fill = "skyblue", color = "black") +
+  labs(title = "Distribution of Age")
+
+# --- BMI Distribution
+ggplot(insurance, aes(x = bmi)) +
+  geom_histogram(bins = 20, fill = "orange", color = "black") +
+  labs(title = "Distribution of BMI")
+
+# --- Charges Distribution
+ggplot(insurance, aes(x = charges)) +
+  geom_histogram(bins = 30, fill = "purple", color = "black") +
+  labs(title = "Distribution of Insurance Charges")
+
+# --- Categorical Variables
+ggplot(insurance, aes(x = sex, fill = sex)) +
+  geom_bar() +
+  labs(title = "Gender Distribution")
+
+ggplot(insurance, aes(x = smoker, fill = smoker)) +
+  geom_bar() +
+  labs(title = "Smoker vs Non-Smoker Count")
+
+ggplot(insurance, aes(x = region, fill = region)) +
+  geom_bar() +
+  labs(title = "Regional Distribution")
+
+# Why: Univariate plots show how each variable is distributed, helping spot skewed or imbalanced data.
+
+###### Bivariate Analysis #######
+# --- Charges vs Age
+ggplot(insurance, aes(x = age, y = charges)) +
+  geom_point(aes(color = smoker)) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(title = "Charges vs Age (Colored by Smoker Status)")
+
+# --- Charges vs BMI
+ggplot(insurance, aes(x = bmi, y = charges)) +
+  geom_point(aes(color = smoker)) +
+  geom_smooth(method = "lm", se = FALSE) +
+  labs(title = "Charges vs BMI (Colored by Smoker Status)")
+
+# --- Charges vs Sex
+ggplot(insurance, aes(x = sex, y = charges, fill = sex)) +
+  geom_boxplot() +
+  labs(title = "Charges by Gender")
+
+# --- Charges vs Region
+ggplot(insurance, aes(x = region, y = charges, fill = region)) +
+  geom_boxplot() +
+  labs(title = "Charges by Region")
+
+# Why: Bivariate plots help you see relationships or trends between key variables and insurance costs.
+
+##### Correlation Analysis (Numerical Variables) #####
+
+num_data <- insurance %>%
+  select(age, bmi, children, charges)
+
+cor_matrix <- cor(num_data)
+corrplot(cor_matrix, method = "color", addCoef.col = "black")
+
+# Why: Correlation helps identify which numeric features are strongly related to charges.
+
+# histogram of Insurance Charges
+ggplot(insurance, aes(x = charges)) +
+  geom_histogram(binwidth = 2000, fill = "#6C63FF", color = "white", alpha = 0.8) +
+  labs(
+    title = "Distribution of Insurance Charges",
+    x = "Insurance Charges ($)",
+    y = "Number of Policyholders"
+  ) +
+  theme_minimal()
+
+###### Multivariate Exploration
+
+# Pairwise scatter plots (colored by smoker)
+GGally::ggpairs(insurance, columns = c("age", "bmi", "children", "charges"),
+                aes(color = smoker))
+
+# Why: Useful for seeing combined relationships and clustering patterns across multiple variables.
+
+
+# 💡 9. Key Insights Summary
+# 1. Smokers have drastically higher insurance charges.
+# 2. Charges tend to increase with both age and BMI.
+# 3. Gender has little effect on charges.
+# 4. Region doesn’t strongly influence charges.
+# 5. No missing values → dataset is clean and ready for modeling.
+
+# Why: Summarizing findings helps convert raw data insights into actionable understanding.
+
+
+##### MODELLING #######
+# Load and preprocess data
+insurance$sex <- as.factor(insurance$sex)
+insurance$smoker <- as.factor(insurance$smoker)
+insurance$region <- as.factor(insurance$region)
+
+# Split into training (70%) and test (30%)
+n <- nrow(insurance)
+train_index <- sample(1:n, size = 0.7 * n)
+train_data <- insurance[train_index, ]
+test_data  <- insurance[-train_index, ]
+
+######## LINEAR REGRESSION ############
+# Standardize numeric variables
+insurance_std <- insurance %>%
+  mutate(
+    age = scale(age),
+    bmi = scale(bmi),
+    children = scale(children)
+  )
+
+#Linear Regression model
+lm_model_std <- lm(charges ~ age + bmi + children + sex + smoker + region, data = insurance_std)
+summary(lm_model_std)
+
+lm_coef_std <- tidy(lm_model_std) %>%
+  arrange(desc(abs(estimate)))
+print(lm_coef_std)
+lm_coef_std %>%
+  filter(term != "(Intercept)") %>%
+  ggplot(aes(x = reorder(term, abs(estimate)), y = abs(estimate))) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Feature Importance (Linear Regression)",
+       x = "Feature",
+       y = "Absolute Coefficient Value")
+
+# Linear Regression on raw data
+lm_model_raw <- lm(charges ~ age + bmi + children + sex + smoker + region, data = train_data)
+
+# Predict on test set
+lm_pred <- predict(lm_model_raw, newdata = test_data)
+
+# Performance metrics
+lm_mse <- mean((test_data$charges - lm_pred)^2)
+lm_rmse <- sqrt(lm_mse)
+lm_mae <- mean(abs(test_data$charges - lm_pred))
+lm_ss_total <- sum((test_data$charges - mean(test_data$charges))^2)
+lm_ss_res <- sum((test_data$charges - lm_pred)^2)
+lm_r2 <- 1 - lm_ss_res / lm_ss_total
+
+cat("Linear Regression Metrics:\n")
+cat("MSE:", round(lm_mse, 2), "\n")
+cat("RMSE:", round(lm_rmse, 2), "\n")
+cat("MAE:", round(lm_mae, 2), "\n")
+cat("R-squared:", round(lm_r2, 3), "\n")
+
+
+########### REGRESSSION TREE #############
+library(readr)
+library(rpart)
+library(rpart.plot)
+
+# Range of minsplit values
+minsplit_values <- 5:50
+cv_errors <- c()
+
+# Find best minsplit using training data
+for(ms in minsplit_values){
+  fit <- rpart(charges ~ age + sex + bmi + children + smoker + region,
+               data = train_data,
+               method = "anova",
+               control = rpart.control(minsplit = ms, cp = 0.01))
+  
+  # Prune to best cp
+  bestcp <- fit$cptable[which.min(fit$cptable[,"xerror"]), "CP"]
+  fit_pruned <- prune(fit, cp = bestcp)
+  
+  # Record cross-validated error
+  cv_errors <- c(cv_errors, min(fit_pruned$cptable[,"xerror"]))
+}
+
+# Create the data frame for minsplit vs error
+minsplitCVerror <- data.frame(minsplit = minsplit_values, cv_error = cv_errors)
+
+# Choose the best minsplit
+best_row <- minsplitCVerror[which.min(minsplitCVerror$cv_error), ]
+best_minsplit <- best_row$minsplit
+print(paste("Best minsplit:", best_minsplit))
+
+# Fit final tree on training data with best minsplit
+fit_final <- rpart(
+  charges ~ age + sex + bmi + children + smoker + region,
+  data = train_data,
+  method = "anova",
+  control = rpart.control(minsplit = best_minsplit, cp = 0.01)
+)
+
+# Find best cp and prune
+best_cp <- fit_final$cptable[which.min(fit_final$cptable[,"xerror"]), "CP"]
+fit_pruned <- prune(fit_final, cp = best_cp)
+
+# Visualize pruned tree
+rpart.plot(fit_pruned,
+           type = 4,
+           extra = 101,  # shows node stats and variable importance
+           clip.right.labs = FALSE,
+           varlen = 0,
+           faclen = 0)
+predicted_charges <- predict(fit_pruned, newdata = test_data)
+
+# Evaluate performance
+mse <- mean((test_data$charges - predicted_charges)^2)
+rmse <- sqrt(mse)
+mae <- mean(abs(test_data$charges - predicted_charges))
+ss_total <- sum((test_data$charges - mean(test_data$charges))^2)
+ss_res <- sum((test_data$charges - predicted_charges)^2)
+r2 <- 1 - ss_res/ss_total
+
+# Print metrics
+print(paste("MSE:", round(mse,2)))
+print(paste("RMSE:", round(rmse,2)))
+print(paste("MAE:", round(mae,2)))
+print(paste("R-squared:", round(r2,3)))
+
+# Variable importance
+fit_pruned$variable.importance
+
+plot(test_data$charges, predicted_charges,
+     xlab = "Actual Charges",
+     ylab = "Predicted Charges",
+     main = "Regression Tree Predictions")
+abline(0, 1, col = "red")  # ideal prediction line
+
+residuals <- test_data$charges - predicted_charges
+hist(residuals, main = "Residuals Distribution", xlab = "Residual")
+
+# Feature importance
+importance <- fit_pruned$variable.importance
+importance_percent <- 100 * importance/ sum(importance)
+
+# Horizontal bar plot with variable names on y-axis
+barplot(sort(importance_percent),
+        main = "Feature Importance (%) from Regression Tree",
+        xlab = "Relative Importance (%) ",
+        ylab = "Variables",
+        col = "pink",
+        horiz = TRUE)  # makes the bars horizontal
+
+summary(fit_pruned)
+
+
+######## RANDOM FOREST ########
+library(randomForest)
+
+rf_model <- randomForest(
+  charges ~ age + sex + bmi + children + smoker + region,
+  data = train_data,
+  ntree = 1000,
+  mtry = 3,
+  importance = TRUE
+)
+
+# Predictions
+rf_pred <- predict(rf_model, newdata = test_data)
+
+# Performance metrics
+rf_mse <- mean((test_data$charges - rf_pred)^2)
+rf_rmse <- sqrt(rf_mse)
+rf_mae <- mean(abs(test_data$charges - rf_pred))
+rf_ss_total <- sum((test_data$charges - mean(test_data$charges))^2)
+rf_ss_res <- sum((test_data$charges - rf_pred)^2)
+rf_r2 <- 1 - rf_ss_res / rf_ss_total
+
+# Print metrics
+cat("Random Forest Metrics:\n")
+cat("MSE:", round(rf_mse, 2), "\n")
+cat("RMSE:", round(rf_rmse, 2), "\n")
+cat("MAE:", round(rf_mae, 2), "\n")
+cat("R-squared:", round(rf_r2, 3), "\n")
+
+# Feature importance plot
+varImpPlot(rf_model, main = "Feature Importance (Random Forest)")
+
+partialPlot(rf_model, train_data, "bmi")
+partialPlot(rf_model, train_data, "age")
+partialPlot(rf_model, train_data, "smoker")
+
+##### COMPARING MODELS ######
+# Create comparison table
+model_comparison <- data.frame(
+  Model = c("Linear Regression", "Regression Tree", "Random Forest"),
+  MSE = c(round(lm_mse,2), round(mse,2), round(rf_mse,2)),
+  RMSE = c(round(lm_rmse,2), round(rmse,2), round(rf_rmse,2)),
+  MAE = c(round(lm_mae,2), round(mae,2), round(rf_mae,2)),
+  R_squared = c(round(lm_r2,3), round(r2,3), round(rf_r2,3))
+)
+print(model_comparison)
+
+ggplot(model_comparison, aes(x = Model, y = R_squared, fill = Model)) +
+  geom_col() +
+  labs(title = "Model Performance Comparison", y = "R-squared") +
+  theme_minimal()
+
+
+###### FAIRNESS CHECK ########
+test_data <- test_data %>%
+  mutate(pred_rf = rf_pred, pred_lm = lm_pred)
+
+# --- By Sex ---
+fair_sex <- test_data %>%
+  group_by(sex) %>%
+  summarise(actual_mean = mean(charges),
+            pred_mean = mean(pred_rf),
+            n = n())
+cat("\nAVERAGE CHARGES BY SEX:\n")
+print(fair_sex)
+
+# T-tests
+cat("\nT-TEST ACTUAL CHARGES BY SEX:\n")
+print(t.test(charges ~ sex, data = test_data))
+cat("\nT-TEST PREDICTED CHARGES BY SEX:\n")
+print(t.test(pred_rf ~ sex, data = test_data))
+
+# Visualization
+p3 <- ggplot(test_data, aes(x = sex, y = pred_rf, fill = sex)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(title = "Predicted Charges by Sex", y = "Predicted Charges (Random Forest)", x = "Sex") +
+  theme_minimal() +
+  scale_fill_manual(values = c("#6C63FF", "#FF8C00"))
+p3
+
+# --- By Region ---
+fair_region <- test_data %>%
+  group_by(region) %>%
+  summarise(actual_mean = mean(charges),
+            pred_mean = mean(pred_rf),
+            n = n())
+cat("\nAVERAGE CHARGES BY REGION:\n")
+print(fair_region)
+
+# ANOVA
+cat("\nANOVA: ACTUAL ~ REGION\n")
+print(summary(aov(charges ~ region, data = test_data)))
+cat("\nANOVA: PREDICTED ~ REGION\n")
+print(summary(aov(pred_rf ~ region, data = test_data)))
+
+# Visualization
+p4 <- ggplot(test_data, aes(x = region, y = pred_rf, fill = region)) +
+  geom_boxplot(alpha = 0.7) +
+  labs(title = "Predicted Charges by Region", y = "Predicted Charges (Random Forest)", x = "Region") +
+  theme_minimal() +
+  scale_fill_brewer(palette = "Set2")
+p4
+
+
